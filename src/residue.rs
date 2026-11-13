@@ -204,6 +204,9 @@ impl Residue {
         let classes = self.classifications as u32;
         let ch = out.len();
         let mut classifications = vec![vec![0u8; to_read + per_word]; ch];
+        // `pass` picks a column of `self.books`, whose row is each
+        // partition's own class: there is no one slice to iterate instead.
+        #[allow(clippy::needless_range_loop)]
         for pass in 0..8 {
             let mut partition = 0;
             while partition < to_read {
