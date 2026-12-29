@@ -79,7 +79,7 @@ impl Mdct {
         let n = self.n;
         let m = n / 2;
         let h = m / 2;
-        let u: Vec<f64> = spectrum.iter().map(|&v| v as f64).collect();
+        let u: Vec<f64> = spectrum.iter().map(|&v| f64::from(v)).collect();
         let mut v = vec![0f64; m];
         self.dct4(&u, &mut v);
         // y = [v2, -reverse(v), -v1] for v = [v1 v2] (halves of M/2).
@@ -102,10 +102,10 @@ impl Mdct {
         let m = n / 2;
         let h = m / 2;
         // Fold x = [a b c d] (quarters) into (-c_r - d, a - b_r).
-        let a = |i: usize| input[i] as f64;
-        let b = |i: usize| input[h + i] as f64;
-        let c = |i: usize| input[m + i] as f64;
-        let d = |i: usize| input[m + h + i] as f64;
+        let a = |i: usize| f64::from(input[i]);
+        let b = |i: usize| f64::from(input[h + i]);
+        let c = |i: usize| f64::from(input[m + i]);
+        let d = |i: usize| f64::from(input[m + h + i]);
         let mut u = vec![0f64; m];
         for i in 0..h {
             u[i] = -c(h - 1 - i) - d(i);
@@ -303,7 +303,7 @@ mod tests {
         for len in [1usize, 2, 4, 8, 16, 64, 512, 2048] {
             let x = noise(2 * len, len as u64);
             let mut pairs: Vec<(f64, f64)> = (0..len)
-                .map(|i| (x[2 * i] as f64, x[2 * i + 1] as f64))
+                .map(|i| (f64::from(x[2 * i]), f64::from(x[2 * i + 1])))
                 .collect();
             let (mut re, mut im): (Vec<f64>, Vec<f64>) = pairs.iter().copied().unzip();
             fft_pairs(&mut pairs);
@@ -328,8 +328,10 @@ mod tests {
             mdct.inverse(&x, &mut fast);
             let mut worst = 0f64;
             for i in 0..n {
-                let reference: f64 = (0..n / 2).map(|k| x[k] as f64 * phase(n, i, k).cos()).sum();
-                worst = worst.max((reference - fast[i] as f64).abs());
+                let reference: f64 = (0..n / 2)
+                    .map(|k| f64::from(x[k]) * phase(n, i, k).cos())
+                    .sum();
+                worst = worst.max((reference - f64::from(fast[i])).abs());
             }
             // Relative to the sqrt(N/2) scale of a sum of N/2 unit terms.
             assert!(worst < 1e-5 * (n as f64).sqrt(), "n {n}: worst {worst}");
@@ -345,11 +347,11 @@ mod tests {
             mdct.forward(&x, &mut fast);
             for k in 0..n / 2 {
                 let reference: f64 = (0..n)
-                    .map(|i| x[i] as f64 * phase(n, i, k).cos())
+                    .map(|i| f64::from(x[i]) * phase(n, i, k).cos())
                     .sum::<f64>()
                     * 4.0
                     / n as f64;
-                assert!((reference - fast[k] as f64).abs() < 1e-5, "n {n} k {k}");
+                assert!((reference - f64::from(fast[k])).abs() < 1e-5, "n {n} k {k}");
             }
         }
     }

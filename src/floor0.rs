@@ -32,6 +32,7 @@ pub struct Floor0Frame {
 }
 
 /// `bark(x)` of 6.2.3 (as corrected by the 2015 errata).
+#[must_use]
 pub fn bark(x: f64) -> f64 {
     13.1 * (0.00074 * x).atan() + 2.24 * (0.0000000185 * x * x).atan() + 0.0001 * x
 }
@@ -67,14 +68,14 @@ impl Floor0 {
     }
 
     pub(crate) fn write(&self, w: &mut BitWriter) {
-        w.write(self.order as u32, 8);
-        w.write(self.rate as u32, 16);
-        w.write(self.bark_map_size as u32, 16);
-        w.write(self.amplitude_bits as u32, 6);
-        w.write(self.amplitude_offset as u32, 8);
+        w.write(u32::from(self.order), 8);
+        w.write(u32::from(self.rate), 16);
+        w.write(u32::from(self.bark_map_size), 16);
+        w.write(u32::from(self.amplitude_bits), 6);
+        w.write(u32::from(self.amplitude_offset), 8);
         w.write(self.books.len() as u32 - 1, 4);
         for &b in &self.books {
-            w.write(b as u32, 8);
+            w.write(u32::from(b), 8);
         }
     }
 
@@ -85,7 +86,7 @@ impl Floor0 {
         r: &mut BitReader,
         books: &[Codebook],
     ) -> std::result::Result<Option<Floor0Frame>, Floor0Error> {
-        let amplitude = r.read(self.amplitude_bits as u32)?;
+        let amplitude = r.read(u32::from(self.amplitude_bits))?;
         if amplitude == 0 {
             return Ok(None);
         }
@@ -121,22 +122,24 @@ impl Floor0 {
     }
 
     /// The Bark map of 6.2.3 for a vector of `n` values.
+    #[must_use]
     pub fn bark_map(&self, n: usize) -> Vec<i32> {
-        let rate = self.rate as f64;
-        let size = self.bark_map_size as f64;
+        let rate = f64::from(self.rate);
+        let size = f64::from(self.bark_map_size);
         let scale = size / bark(0.5 * rate);
         (0..n)
             .map(|i| {
                 let foobar = (bark(rate * i as f64 / (2.0 * n as f64)) * scale).floor();
-                (foobar as i64).min(self.bark_map_size as i64 - 1) as i32
+                (foobar as i64).min(i64::from(self.bark_map_size) - 1) as i32
             })
             .collect()
     }
 
     /// `p + q` of 6.2.3 at angle `omega`: the squared magnitude response of
     /// the LSP polynomial.
+    #[must_use]
     pub fn p_plus_q(&self, coefficients: &[f32], omega: f64) -> f64 {
-        let cos: Vec<f64> = coefficients.iter().map(|&c| (c as f64).cos()).collect();
+        let cos: Vec<f64> = coefficients.iter().map(|&c| f64::from(c).cos()).collect();
         self.p_plus_q_cos(&cos, omega.cos())
     }
 
@@ -163,7 +166,12 @@ impl Floor0 {
             }
         } else {
             p = (1.0 - cw) / 2.0;
-            q = (1.0 + cw) / 2.0;
+            #[allow(
+                clippy::manual_midpoint,
+                reason = "written as 6.2.3 writes it, beside `p`"
+            )]
+            let even = (1.0 + cw) / 2.0;
+            q = even;
             for j in 0..order / 2 {
                 p *= term(2 * j + 1);
                 q *= term(2 * j);
@@ -176,18 +184,18 @@ impl Floor0 {
     pub fn synthesize(&self, frame: &Floor0Frame, map: &[i32], out: &mut [f32]) {
         let n = map.len();
         let max = ((1u64 << self.amplitude_bits) - 1) as f64;
-        let offset = self.amplitude_offset as f64;
+        let offset = f64::from(self.amplitude_offset);
         let cos: Vec<f64> = frame
             .coefficients
             .iter()
-            .map(|&c| (c as f64).cos())
+            .map(|&c| f64::from(c).cos())
             .collect();
         let mut i = 0;
         while i < n {
-            let omega = std::f64::consts::PI * map[i] as f64 / self.bark_map_size as f64;
+            let omega = std::f64::consts::PI * f64::from(map[i]) / f64::from(self.bark_map_size);
             let pq = self.p_plus_q_cos(&cos, omega.cos());
             let value = (0.11512925
-                * (frame.amplitude as f64 * offset / (max * pq.sqrt()) - offset))
+                * (f64::from(frame.amplitude) * offset / (max * pq.sqrt()) - offset))
                 .exp() as f32;
             // A coefficient set whose response has a zero (p + q = 0) has no
             // finite floor there; silence it rather than emit infinity.
@@ -250,9 +258,9 @@ mod tests {
         for (j, &a) in lsp.iter().enumerate() {
             let f = [1.0, -2.0 * a.cos(), 1.0];
             if j % 2 == 1 {
-                p = mul(&p, &f)
+                p = mul(&p, &f);
             } else {
-                q = mul(&q, &f)
+                q = mul(&q, &f);
             }
         }
         let len = p.len().max(q.len());
@@ -260,7 +268,7 @@ mod tests {
         q.resize(len, 0.0);
         let (mut re, mut im) = (0.0, 0.0);
         for k in 0..len {
-            let c = (p[k] + q[k]) / 2.0;
+            let c = f64::midpoint(p[k], q[k]);
             re += c * (w * k as f64).cos();
             im -= c * (w * k as f64).sin();
         }
@@ -282,9 +290,9 @@ mod tests {
                 amplitude_offset: 100,
                 books: vec![0],
             };
-            let lsp32: Vec<f64> = coefficients.iter().map(|&v| v as f64).collect();
+            let lsp32: Vec<f64> = coefficients.iter().map(|&v| f64::from(v)).collect();
             for k in 0..50 {
-                let w = PI * (k as f64 + 0.31) / 50.0;
+                let w = PI * (f64::from(k) + 0.31) / 50.0;
                 let want = lpc_power(&lsp32, w);
                 let got = fl.p_plus_q(&coefficients, w);
                 assert!(
@@ -334,13 +342,18 @@ mod tests {
         let mut out = vec![0f32; 256];
         fl.synthesize(&frame, &map, &mut out);
         for i in 0..256 {
-            let w = PI * map[i] as f64 / 128.0;
+            let w = PI * f64::from(map[i]) / 128.0;
             let pq = lpc_power(
-                &[0.3f32 as f64, 0.9f32 as f64, 1.7f32 as f64, 2.6f32 as f64],
+                &[
+                    f64::from(0.3f32),
+                    f64::from(0.9f32),
+                    f64::from(1.7f32),
+                    f64::from(2.6f32),
+                ],
                 w,
             );
             let want = (0.11512925 * (40.0 * 80.0 / (63.0 * pq.sqrt()) - 80.0)).exp();
-            assert!((out[i] as f64 / want - 1.0).abs() < 1e-5, "bin {i}");
+            assert!((f64::from(out[i]) / want - 1.0).abs() < 1e-5, "bin {i}");
         }
     }
 }

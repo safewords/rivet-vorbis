@@ -75,7 +75,7 @@ impl<'a> BitReader<'a> {
         let byte = self.pos / 8;
         let shift = self.pos % 8;
         let mask = if n == 32 {
-            u32::MAX as u64
+            u64::from(u32::MAX)
         } else {
             (1u64 << n) - 1
         };
@@ -86,12 +86,12 @@ impl<'a> BitReader<'a> {
         let mut v: u64 = 0;
         for i in 0..5 {
             if let Some(&b) = self.data.get(byte + i) {
-                v |= (b as u64) << (8 * i);
+                v |= u64::from(b) << (8 * i);
             }
         }
         v >>= shift;
         let mask = if n == 32 {
-            u32::MAX as u64
+            u64::from(u32::MAX)
         } else {
             (1u64 << n) - 1
         };
@@ -129,9 +129,9 @@ impl BitWriter {
     pub(crate) fn write(&mut self, value: u32, n: u32) {
         debug_assert!(n <= 32);
         let mut v = if n == 32 {
-            value as u64
+            u64::from(value)
         } else {
-            (value as u64) & ((1u64 << n) - 1)
+            u64::from(value) & ((1u64 << n) - 1)
         };
         let mut left = n;
         while left > 0 {
@@ -149,7 +149,7 @@ impl BitWriter {
     }
 
     pub(crate) fn write_flag(&mut self, flag: bool) {
-        self.write(flag as u32, 1);
+        self.write(u32::from(flag), 1);
     }
 
     /// Write a Huffman codeword: its bits go out first-bit-first (3.2.1),

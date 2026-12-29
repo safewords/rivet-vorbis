@@ -64,11 +64,10 @@ fn load() -> Option<Vec<(String, Vec<u8>)>> {
         out.push((name, bytes));
     }
     if out.is_empty() {
-        if std::env::var("VORBIS_REQUIRE_VECTORS").is_ok() {
-            panic!(
-                "VORBIS_REQUIRE_VECTORS is set but tests/vectors/ holds no vectors (run tools/fetch-vectors.sh)"
-            );
-        }
+        assert!(
+            std::env::var("VORBIS_REQUIRE_VECTORS").is_err(),
+            "VORBIS_REQUIRE_VECTORS is set but tests/vectors/ holds no vectors (run tools/fetch-vectors.sh)"
+        );
         eprintln!("skipping: no test vectors in tests/vectors/ (run tools/fetch-vectors.sh)");
         return None;
     }
@@ -80,7 +79,7 @@ fn load() -> Option<Vec<(String, Vec<u8>)>> {
 /// not present here (the vectors all start at zero).
 fn declared_length(bytes: &[u8]) -> i64 {
     let mut r = PacketReader::new(bytes);
-    let mut last: std::collections::BTreeMap<u32, i64> = Default::default();
+    let mut last: std::collections::BTreeMap<u32, i64> = std::collections::BTreeMap::default();
     let mut order = Vec::new();
     while let Some(p) = r.next_packet().unwrap() {
         if let Some(g) = p.granule {
@@ -126,7 +125,7 @@ fn every_vector_decodes_to_its_declared_length() {
                 for &s in c {
                     assert!(s.is_finite(), "{name}: non-finite sample");
                     peak = peak.max(s.abs());
-                    sum += (s as f64) * (s as f64);
+                    sum += f64::from(s) * f64::from(s);
                     count += 1;
                 }
             }
@@ -227,8 +226,8 @@ fn lsp_vectors_agree_with_each_other() {
         let n = a.len().min(b.len());
         let (mut s, mut e) = (0f64, 0f64);
         for k in 0..n {
-            s += (a[k] as f64).powi(2);
-            e += (a[k] as f64 - b[k] as f64).powi(2);
+            s += f64::from(a[k]).powi(2);
+            e += (f64::from(a[k]) - f64::from(b[k])).powi(2);
         }
         10.0 * (s / e).log10()
     };

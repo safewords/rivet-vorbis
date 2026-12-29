@@ -60,6 +60,7 @@ pub struct Page {
 
 impl Page {
     /// The page as bytes, with its CRC.
+    #[must_use]
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(27 + self.lacing.len() + self.body.len());
         out.extend_from_slice(b"OggS");
@@ -121,6 +122,10 @@ impl<R: Read> PageReader<R> {
                 self.buf.drain(..self.pos);
                 self.pos = 0;
             }
+            #[allow(
+                clippy::large_stack_arrays,
+                reason = "a read of about one page of the largest size, without an allocation"
+            )]
             let mut chunk = [0u8; 65536];
             let got = self.inner.read(&mut chunk)?;
             if got == 0 {
@@ -133,6 +138,15 @@ impl<R: Read> PageReader<R> {
     }
 
     /// The next page, or `None` at the end of the input.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Io`](crate::Error::Io) when the reader fails, and
+    /// [`Error::Invalid`](crate::Error::Invalid) for damage in strict mode.
+    #[allow(
+        clippy::missing_panics_doc,
+        reason = "the slices given to `try_into` have the lengths it asks for"
+    )]
     pub fn next_page(&mut self) -> Result<Option<Page>> {
         loop {
             if !self.fill(27)? {
@@ -257,17 +271,22 @@ impl<R: Read> PacketReader<R> {
 
     /// The next packet of any stream, or `None` at the end of the input.
     /// A packet left incomplete at the end of the input is dropped.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Io`](crate::Error::Io) when the reader fails, and
+    /// [`Error::Invalid`](crate::Error::Invalid) for damage in strict mode.
     pub fn next_packet(&mut self) -> Result<Option<Packet>> {
         while self.queue.is_empty() {
             let Some(page) = self.pages.next_page()? else {
                 return Ok(None);
             };
-            self.take_page(page)?;
+            self.take_page(&page)?;
         }
         Ok(self.queue.pop_front())
     }
 
-    fn take_page(&mut self, page: Page) -> Result<()> {
+    fn take_page(&mut self, page: &Page) -> Result<()> {
         let serial = page.serial;
         if page.flags & FLAG_BOS != 0 {
             self.partial.remove(&serial);
@@ -408,6 +427,10 @@ impl<W: Write> PacketWriter<W> {
 
     /// Append a packet ending at `granule`. `flush` ends the page after it
     /// (as the Vorbis headers require); `eos` ends the stream after it.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Io`](crate::Error::Io) when the writer fails.
     pub fn write_packet(
         &mut self,
         data: &[u8],
@@ -443,6 +466,10 @@ impl<W: Write> PacketWriter<W> {
 
     /// End the stream with an EOS page: the pending page if there is one,
     /// otherwise an empty page at `granule`.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Io`](crate::Error::Io) when the writer fails.
     pub fn finish(&mut self, granule: i64) -> Result<()> {
         if self.lacing.is_empty() {
             self.granule = granule;

@@ -45,7 +45,7 @@ fn mutate(rng: &mut Rng, bytes: &[u8]) -> Vec<u8> {
     let mut b = bytes.to_vec();
     match rng.below(4) {
         0 => {
-            for _ in 0..1 + rng.below(20) {
+            for _ in 0..=rng.below(20) {
                 let i = rng.below(b.len());
                 b[i] ^= 1 << rng.below(8);
             }

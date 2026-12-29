@@ -19,9 +19,9 @@ fn check_common(packet: &[u8], packet_type: u8, name: &str) -> Result<()> {
 }
 
 fn write_common(w: &mut BitWriter, packet_type: u8) {
-    w.write(packet_type as u32, 8);
+    w.write(u32::from(packet_type), 8);
     for &b in b"vorbis" {
-        w.write(b as u32, 8);
+        w.write(u32::from(b), 8);
     }
 }
 
@@ -45,6 +45,12 @@ pub struct Identification {
 
 impl Identification {
     /// Decode the first header packet.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Invalid`] when the packet is not an identification header,
+    /// ends early or holds a value out of range, and [`Error::Unsupported`]
+    /// for another version of Vorbis.
     pub fn read(packet: &[u8]) -> Result<Self> {
         check_common(packet, 1, "identification")?;
         let mut r = BitReader::new(&packet[7..]);
@@ -81,11 +87,12 @@ impl Identification {
     }
 
     /// Encode the first header packet (30 bytes).
+    #[must_use]
     pub fn write(&self) -> Vec<u8> {
         let mut w = BitWriter::new();
         write_common(&mut w, 1);
         w.write(0, 32);
-        w.write(self.channels as u32, 8);
+        w.write(u32::from(self.channels), 8);
         w.write(self.sample_rate, 32);
         w.write(self.bitrate_maximum as u32, 32);
         w.write(self.bitrate_nominal as u32, 32);
@@ -112,6 +119,11 @@ impl Comments {
     /// must be right; an end-of-packet inside the body (a non-fatal
     /// condition by 4.2) is an error here, which a lenient caller may
     /// ignore with [`read_lenient`](Self::read_lenient).
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Invalid`] when the packet is not a comment header, ends early
+    /// or lacks its framing bit.
     pub fn read(packet: &[u8]) -> Result<Self> {
         check_common(packet, 3, "comment")?;
         let body = &packet[7..];
@@ -148,12 +160,17 @@ impl Comments {
     /// As [`read`](Self::read), but a malformed body yields whatever was
     /// read before it went wrong (4.2: end-of-packet in the comment header
     /// is non-fatal). Only a packet that is not a comment header fails.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Invalid`] when the packet is not a comment header.
     pub fn read_lenient(packet: &[u8]) -> Result<Self> {
         check_common(packet, 3, "comment")?;
         Ok(Self::read(packet).unwrap_or_default())
     }
 
     /// Encode the second header packet.
+    #[must_use]
     pub fn write(&self) -> Vec<u8> {
         let mut out = Vec::new();
         out.push(3);
@@ -227,6 +244,11 @@ pub struct Setup {
 
 impl Setup {
     /// Decode the third header packet for a stream of `channels` channels.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Invalid`] when the packet is not a setup header, ends early or
+    /// describes a codebook, floor, residue, mapping or mode that cannot be.
     pub fn read(packet: &[u8], channels: u8) -> Result<Self> {
         check_common(packet, 5, "setup")?;
         let mut r = BitReader::new(&packet[7..]);
@@ -262,7 +284,7 @@ impl Setup {
         }
         let count = r.read(6).map_err(eop)? + 1;
         let mut mappings = Vec::new();
-        let chbits = ilog(channels as i64 - 1);
+        let chbits = ilog(i64::from(channels) - 1);
         for _ in 0..count {
             if r.read(16).map_err(eop)? != 0 {
                 return Err(invalid("mapping type other than 0"));
@@ -278,7 +300,7 @@ impl Setup {
                 for _ in 0..steps {
                     let m = r.read(chbits).map_err(eop)?;
                     let a = r.read(chbits).map_err(eop)?;
-                    if m == a || m >= channels as u32 || a >= channels as u32 {
+                    if m == a || m >= u32::from(channels) || a >= u32::from(channels) {
                         return Err(invalid("invalid coupling step"));
                     }
                     coupling.push((m as u8, a as u8));
@@ -289,9 +311,9 @@ impl Setup {
             }
             let mut mux = vec![0u8; channels as usize];
             if submaps > 1 {
-                for m in mux.iter_mut() {
+                for m in &mut mux {
                     *m = r.read(4).map_err(eop)? as u8;
-                    if *m as u32 >= submaps {
+                    if u32::from(*m) >= submaps {
                         return Err(invalid("mapping mux names a missing submap"));
                     }
                 }
@@ -343,6 +365,7 @@ impl Setup {
     }
 
     /// Encode the third header packet for a stream of `channels` channels.
+    #[must_use]
     pub fn write(&self, channels: u8) -> Vec<u8> {
         let mut w = BitWriter::new();
         write_common(&mut w, 5);
@@ -367,11 +390,11 @@ impl Setup {
         }
         w.write(self.residues.len() as u32 - 1, 6);
         for r in &self.residues {
-            w.write(r.residue_type as u32, 16);
+            w.write(u32::from(r.residue_type), 16);
             r.write(&mut w);
         }
         w.write(self.mappings.len() as u32 - 1, 6);
-        let chbits = ilog(channels as i64 - 1);
+        let chbits = ilog(i64::from(channels) - 1);
         for m in &self.mappings {
             w.write(0, 16);
             let submaps = m.submap_floor.len() as u32;
@@ -383,20 +406,20 @@ impl Setup {
             if !m.coupling.is_empty() {
                 w.write(m.coupling.len() as u32 - 1, 8);
                 for &(mag, ang) in &m.coupling {
-                    w.write(mag as u32, chbits);
-                    w.write(ang as u32, chbits);
+                    w.write(u32::from(mag), chbits);
+                    w.write(u32::from(ang), chbits);
                 }
             }
             w.write(0, 2);
             if submaps > 1 {
                 for &x in &m.mux {
-                    w.write(x as u32, 4);
+                    w.write(u32::from(x), 4);
                 }
             }
             for (f, r) in m.submap_floor.iter().zip(&m.submap_residue) {
                 w.write(0, 8);
-                w.write(*f as u32, 8);
-                w.write(*r as u32, 8);
+                w.write(u32::from(*f), 8);
+                w.write(u32::from(*r), 8);
             }
         }
         w.write(self.modes.len() as u32 - 1, 6);
@@ -404,7 +427,7 @@ impl Setup {
             w.write_flag(m.blockflag);
             w.write(0, 16);
             w.write(0, 16);
-            w.write(m.mapping as u32, 8);
+            w.write(u32::from(m.mapping), 8);
         }
         w.write_flag(true);
         w.into_bytes()
@@ -414,6 +437,11 @@ impl Setup {
 /// Split Xiph-laced headers (Matroska `CodecPrivate`): a count less one,
 /// the lacing of every packet but the last, then the packets. Vorbis has
 /// exactly three.
+///
+/// # Errors
+///
+/// [`Error::Invalid`] when `bytes` holds another number of packets or ends
+/// early.
 pub fn split_xiph_lacing(bytes: &[u8]) -> Result<[&[u8]; 3]> {
     let (&count, mut rest) = bytes
         .split_first()
@@ -425,7 +453,7 @@ pub fn split_xiph_lacing(bytes: &[u8]) -> Result<[&[u8]; 3]> {
         )));
     }
     let mut lens = [0usize; 2];
-    for len in lens.iter_mut() {
+    for len in &mut lens {
         loop {
             let (&b, r) = rest
                 .split_first()
@@ -446,6 +474,7 @@ pub fn split_xiph_lacing(bytes: &[u8]) -> Result<[&[u8]; 3]> {
 }
 
 /// Pack the three headers with Xiph lacing (Matroska `CodecPrivate`).
+#[must_use]
 pub fn xiph_lacing(headers: [&[u8]; 3]) -> Vec<u8> {
     let mut out = vec![2u8];
     for h in &headers[..2] {

@@ -55,7 +55,7 @@ impl<R: Read> OggReader<R> {
             link: None,
             pending: None,
             strict: false,
-            out: Default::default(),
+            out: std::collections::VecDeque::default(),
             done: false,
         }
     }
@@ -80,6 +80,12 @@ impl<R: Read> OggReader<R> {
 
     /// Read until the headers of the first link are in, so that
     /// [`identification`](Self::identification) answers.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Invalid`] when the data holds no Vorbis stream or its headers
+    /// are damaged, [`Error::Unsupported`] when they ask for what this crate
+    /// does not implement, and [`Error::Io`] when the reader fails.
     pub fn read_headers(&mut self) -> Result<()> {
         while self.link.is_none() && !self.done {
             self.step()?;
@@ -91,6 +97,12 @@ impl<R: Read> OggReader<R> {
     }
 
     /// The next block of trimmed PCM, or `None` at the end.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`read_headers`](Self::read_headers) for the headers of any
+    /// link and, in [strict mode](Self::set_strict), [`Error::Invalid`] for
+    /// damage.
     pub fn next_block(&mut self) -> Result<Option<Block>> {
         loop {
             if let Some(b) = self.out.pop_front() {
@@ -245,7 +257,7 @@ fn trim_front(blocks: &mut Vec<Vec<Vec<f32>>>, mut n: usize) {
             blocks.remove(0);
             n -= len;
         } else {
-            for c in blocks[0].iter_mut() {
+            for c in &mut blocks[0] {
                 c.drain(..n);
             }
             n = 0;
@@ -261,7 +273,7 @@ fn trim_back(blocks: &mut Vec<Vec<Vec<f32>>>, mut n: usize) {
             blocks.pop();
             n -= len;
         } else {
-            for c in blocks[last].iter_mut() {
+            for c in &mut blocks[last] {
                 c.truncate(len - n);
             }
             n = 0;
@@ -284,11 +296,21 @@ pub struct Decoded {
 
 /// Decode a whole Ogg Vorbis file. Chained links are concatenated; a link
 /// with a different channel count or sample rate is refused.
+///
+/// # Errors
+///
+/// [`Error::Invalid`] when there is no Vorbis stream or its headers are
+/// damaged, and [`Error::Unsupported`] for a refused link or a header this
+/// crate does not implement.
 pub fn decode_ogg(bytes: &[u8]) -> Result<Decoded> {
     decode_ogg_with(bytes, false)
 }
 
 /// As [`decode_ogg`], in strict mode (see [`OggReader::set_strict`]).
+///
+/// # Errors
+///
+/// Those of [`decode_ogg`], and [`Error::Invalid`] for any damage.
 pub fn decode_ogg_strict(bytes: &[u8]) -> Result<Decoded> {
     decode_ogg_with(bytes, true)
 }

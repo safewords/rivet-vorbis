@@ -16,7 +16,7 @@ fn signal(rate: u32, channels: usize, seconds: f64) -> Vec<f32> {
 }
 
 fn signal_with_noise(rate: u32, channels: usize, seconds: f64, noise: f64) -> Vec<f32> {
-    let n = (rate as f64 * seconds) as usize;
+    let n = (f64::from(rate) * seconds) as usize;
     let mut out = vec![0f32; n * channels];
     let mut seed = 0x1234_5678_u64;
     let mut lp = vec![0f64; channels];
@@ -27,7 +27,7 @@ fn signal_with_noise(rate: u32, channels: usize, seconds: f64, noise: f64) -> Ve
         _ => None,
     };
     for i in 0..n {
-        let t = i as f64 / rate as f64;
+        let t = i as f64 / f64::from(rate);
         for c in 0..channels {
             seed = seed
                 .wrapping_mul(6364136223846793005)
@@ -39,7 +39,7 @@ fn signal_with_noise(rate: u32, channels: usize, seconds: f64, noise: f64) -> Ve
                 * (1.0 + 0.003 * (2.0 * std::f64::consts::PI * 5.0 * t).sin());
             let mut tone = 0.0;
             for h in 1..8 {
-                tone += (2.0 * std::f64::consts::PI * f0 * h as f64 * t).sin() / h as f64;
+                tone += (2.0 * std::f64::consts::PI * f0 * f64::from(h) * t).sin() / f64::from(h);
             }
             let envelope = 0.5 + 0.5 * (2.0 * std::f64::consts::PI * 0.7 * t).sin().abs();
             let mut v = 0.18 * tone * envelope + noise * lp[c];
@@ -74,7 +74,7 @@ fn round_trip(rate: u32, channels: u8, quality: f32, seconds: f64) -> Outcome {
         channels,
         quality,
         seconds,
-        signal(rate, channels as usize, seconds),
+        &signal(rate, channels as usize, seconds),
     )
 }
 
@@ -83,7 +83,7 @@ fn round_trip_signal(
     channels: u8,
     quality: f32,
     seconds: f64,
-    input: Vec<f32>,
+    input: &[f32],
 ) -> Outcome {
     let config = EncoderConfig {
         sample_rate: rate,
@@ -94,7 +94,7 @@ fn round_trip_signal(
             ("ARTIST".into(), "rivet".into()),
         ],
     };
-    let bytes = encode_ogg(&config, &input).unwrap();
+    let bytes = encode_ogg(&config, input).unwrap();
 
     // Page layout of appendix A.2: the identification header alone on a
     // 58-byte BOS page; audio begins on a fresh page; EOS on the last.
@@ -139,8 +139,8 @@ fn round_trip_signal(
     for c in 0..channels as usize {
         let (mut s, mut e) = (0f64, 0f64);
         for i in 0..frames {
-            let x = input[i * channels as usize + c] as f64;
-            let y = decoded.samples[c][i] as f64;
+            let x = f64::from(input[i * channels as usize + c]);
+            let y = f64::from(decoded.samples[c][i]);
             s += x * x;
             e += (x - y) * (x - y);
         }
@@ -148,7 +148,7 @@ fn round_trip_signal(
     }
     // The encoder's own byte count matches the file's audio pages.
     let mut encoder = Encoder::new(config).unwrap();
-    let mut n = encoder.encode(&input).unwrap().len();
+    let mut n = encoder.encode(input).unwrap().len();
     n += encoder.finish().unwrap().len();
     assert!(n > 0 || input.is_empty());
     let audio_bytes = bytes.len() as f64;
@@ -168,7 +168,7 @@ fn count_blocks(bytes: &[u8], _channels: u8) -> [u64; 2] {
     let mut blocks = [0u64; 2];
     while let Some(p) = packets.next_packet().unwrap() {
         let bs = decoder.packet_blocksize(&p.data).unwrap();
-        blocks[(bs > 256) as usize] += 1;
+        blocks[usize::from(bs > 256)] += 1;
     }
     blocks
 }
@@ -242,7 +242,7 @@ fn tonal_quality_ladder() {
         let mut last = f64::NEG_INFINITY;
         for q in [-1.0f32, 2.0, 5.0, 8.0, 10.0] {
             let input = signal_with_noise(44100, ch as usize, 3.0, 0.0);
-            let o = round_trip_signal(44100, ch, q, 3.0, input);
+            let o = round_trip_signal(44100, ch, q, 3.0, &input);
             println!(
                 "tonal {:>6} {ch:>3} {q:>4} {:>8.2} {:>8.1} {:>6}/{}",
                 44100, o.snr_db, o.kbps, o.blocks[0], o.blocks[1]
