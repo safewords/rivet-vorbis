@@ -32,7 +32,7 @@ pub(crate) struct Psy {
 
 impl Psy {
     pub(crate) fn new(half: usize, rate: u32) -> Self {
-        let bin_hz = rate as f64 / 2.0 / half as f64;
+        let bin_hz = f64::from(rate) / 2.0 / half as f64;
         let mut band_start = vec![0usize];
         let mut start_bark = bark(0.0);
         for k in 1..half {
@@ -64,7 +64,7 @@ impl Psy {
     /// (positive allows more noise).
     pub(crate) fn mask(&self, x: &[f32], adjust_db: f64) -> Vec<f64> {
         let half = self.half;
-        let power: Vec<f64> = x.iter().map(|&v| (v as f64) * (v as f64)).collect();
+        let power: Vec<f64> = x.iter().map(|&v| f64::from(v) * f64::from(v)).collect();
         let bands = self.band_bark.len();
         let mut energy = vec![0f64; bands];
         let mut offset = vec![0f64; bands];
@@ -133,13 +133,13 @@ mod tests {
         assert!(m[195] > m[100]);
         let mut noise = vec![0f32; 1024];
         let mut s = 1u64;
-        for v in noise[190..211].iter_mut() {
+        for v in &mut noise[190..211] {
             s = s.wrapping_mul(6364136223846793005).wrapping_add(1);
             *v = ((s >> 40) as f32 / (1u64 << 24) as f32 - 0.5) * 0.25;
         }
-        let e_noise: f64 = noise.iter().map(|&v| (v as f64).powi(2)).sum();
+        let e_noise: f64 = noise.iter().map(|&v| f64::from(v).powi(2)).sum();
         let scale = (0.25 / e_noise).sqrt() as f32;
-        for v in noise.iter_mut() {
+        for v in &mut noise {
             *v *= scale;
         }
         let mn = psy.mask(&noise, 0.0);

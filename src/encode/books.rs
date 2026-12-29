@@ -121,7 +121,7 @@ pub(crate) fn huffman_lengths(weights: &[f64], max_len: u32) -> Vec<u8> {
             .map(|&x| x / total + flatten / n as f64)
             .collect();
         let lengths = huffman(&w);
-        if lengths.iter().all(|&l| l as u32 <= max_len) {
+        if lengths.iter().all(|&l| u32::from(l) <= max_len) {
             return lengths;
         }
         flatten = if flatten == 0.0 { 1e-9 } else { flatten * 4.0 };
@@ -177,18 +177,18 @@ fn lattice_book(l: &Lattice) -> Codebook {
                 let digit = rest % l.values;
                 rest /= l.values;
                 p *= laplace(
-                    (l.min + digit as i32 * l.step) as f64 / l.step as f64,
+                    f64::from(l.min + digit as i32 * l.step) / f64::from(l.step),
                     l.scale,
                 );
             }
             p
         })
         .collect();
-    let bits = usize::BITS - (l.values - 1).leading_zeros();
+    let bits = (l.values - 1).bit_width();
     let lookup = VqLookup {
         lookup_type: 1,
-        minimum: float32_pack(l.min as f64),
-        delta: float32_pack(l.step as f64),
+        minimum: float32_pack(f64::from(l.min)),
+        delta: float32_pack(f64::from(l.step)),
         value_bits: bits as u8,
         sequence_p: false,
         multiplicands: (0..l.values as u32).collect(),
@@ -208,11 +208,13 @@ pub(crate) fn codebooks() -> Vec<Codebook> {
     books.push(scalar_book(&master));
     books.push(scalar_book(&[0.05, 0.40, 0.33, 0.22]));
     books.push(scalar_book(
-        &(0..16).map(|v| laplace(v as f64, 5.0)).collect::<Vec<_>>(),
+        &(0..16)
+            .map(|v| laplace(f64::from(v), 5.0))
+            .collect::<Vec<_>>(),
     ));
     books.push(scalar_book(
         &(0..128)
-            .map(|v| laplace(v as f64, 25.0))
+            .map(|v| laplace(f64::from(v), 25.0))
             .collect::<Vec<_>>(),
     ));
     // Classbook: two classifications per word.
@@ -243,7 +245,7 @@ fn posts(half: usize) -> Vec<u32> {
     // Scale to this vector length, keeping posts distinct and inside it.
     let mut out: Vec<u32> = Vec::new();
     for &p in list {
-        let x = (p as u64 * half as u64 / base as u64) as u32;
+        let x = (u64::from(p) * half as u64 / u64::from(base)) as u32;
         if x > 0 && x < half as u32 && out.last() != Some(&x) {
             out.push(x);
         }
@@ -269,12 +271,12 @@ fn bisection_order(sorted: &[u32], end: u32) -> Vec<u32> {
         if hi - lo < 2 {
             continue;
         }
-        let target = ((full[lo].max(1) as f64) * (full[hi] as f64)).sqrt();
+        let target = (f64::from(full[lo].max(1)) * f64::from(full[hi])).sqrt();
         let mid = (lo + 1..hi)
             .min_by(|&a, &b| {
-                ((full[a] as f64).ln() - target.ln())
+                (f64::from(full[a]).ln() - target.ln())
                     .abs()
-                    .total_cmp(&((full[b] as f64).ln() - target.ln()).abs())
+                    .total_cmp(&(f64::from(full[b]).ln() - target.ln()).abs())
             })
             .expect("interval has an inside");
         order.push(full[mid]);
@@ -404,10 +406,10 @@ mod tests {
         for w in [
             vec![1.0, 1.0],
             vec![0.5, 0.25, 0.125, 0.125],
-            (0..300).map(|i| (-(i as f64) / 3.0).exp()).collect(),
+            (0..300).map(|i| (-f64::from(i) / 3.0).exp()).collect(),
         ] {
             let l = huffman_lengths(&w, 24);
-            let kraft: f64 = l.iter().map(|&x| 0.5f64.powi(x as i32)).sum();
+            let kraft: f64 = l.iter().map(|&x| 0.5f64.powi(i32::from(x))).sum();
             assert!((kraft - 1.0).abs() < 1e-12);
             assert!(l.iter().all(|&x| (1..=24).contains(&x)));
         }

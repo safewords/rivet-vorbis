@@ -2,6 +2,8 @@
 
 #![allow(dead_code)]
 
+use std::fmt::Write as _;
+
 /// SHA-256 (FIPS 180-4), for the manifest check.
 pub fn sha256(data: &[u8]) -> String {
     #[rustfmt::skip]
@@ -62,5 +64,8 @@ pub fn sha256(data: &[u8]) -> String {
             *a = a.wrapping_add(b);
         }
     }
-    h.iter().map(|x| format!("{x:08x}")).collect()
+    h.iter().fold(String::new(), |mut s, x| {
+        write!(s, "{x:08x}").unwrap();
+        s
+    })
 }

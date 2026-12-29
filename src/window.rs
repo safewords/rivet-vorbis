@@ -37,17 +37,17 @@ impl Windows {
         prev_long: bool,
         next_long: bool,
     ) -> (usize, usize, usize, usize, &[f32], &[f32]) {
-        let n = self.blocksize[long as usize];
+        let n = self.blocksize[usize::from(long)];
         let bs0 = self.blocksize[0];
         let (ls, le, lslope) = if long && !prev_long {
             (n / 4 - bs0 / 4, n / 4 + bs0 / 4, &self.slopes[0])
         } else {
-            (0, n / 2, &self.slopes[long as usize])
+            (0, n / 2, &self.slopes[usize::from(long)])
         };
         let (rs, re, rslope) = if long && !next_long {
             (n * 3 / 4 - bs0 / 4, n * 3 / 4 + bs0 / 4, &self.slopes[0])
         } else {
-            (n / 2, n, &self.slopes[long as usize])
+            (n / 2, n, &self.slopes[usize::from(long)])
         };
         (ls, le, rs, re, lslope, rslope)
     }
@@ -71,7 +71,7 @@ impl Windows {
     /// The window itself, for inspection and tests.
     #[cfg(test)]
     pub(crate) fn shape(&self, long: bool, prev_long: bool, next_long: bool) -> Vec<f32> {
-        let mut w = vec![1f32; self.blocksize[long as usize]];
+        let mut w = vec![1f32; self.blocksize[usize::from(long)]];
         self.apply(&mut w, long, prev_long, next_long);
         w
     }
@@ -122,7 +122,7 @@ mod tests {
                     0.0
                 };
                 assert!(
-                    (w[i] as f64 - want).abs() < 1e-6,
+                    (f64::from(w[i]) - want).abs() < 1e-6,
                     "({long},{prev},{next}) i {i}: {} vs {want}",
                     w[i]
                 );
@@ -147,10 +147,10 @@ mod tests {
             // block's centre to the current one's.
             let offset = (np * 3 / 4) as i64 - (nc / 4) as i64;
             for i in np / 2..np * 3 / 4 + nc / 4 {
-                let a = if i < np { wp[i] as f64 } else { 0.0 };
+                let a = if i < np { f64::from(wp[i]) } else { 0.0 };
                 let j = i as i64 - offset;
                 let b = if j >= 0 && (j as usize) < nc {
-                    wc[j as usize] as f64
+                    f64::from(wc[j as usize])
                 } else {
                     0.0
                 };

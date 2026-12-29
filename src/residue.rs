@@ -31,6 +31,11 @@ pub struct Residue {
 impl Residue {
     /// Check a configuration against the stream's codebooks, as header
     /// decode does.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Invalid`](crate::Error::Invalid) when a field is out of range
+    /// or names a codebook that does not exist or cannot be used here.
     pub fn validate(&self, codebooks: &[Codebook]) -> Result<()> {
         if self.residue_type > 2 {
             return Err(invalid("residue type above 2"));
@@ -55,9 +60,9 @@ impl Residue {
         }
         let mut words: u64 = 1;
         for _ in 0..cb.dimensions {
-            words = words.saturating_mul(self.classifications as u64);
+            words = words.saturating_mul(u64::from(self.classifications));
         }
-        if words > cb.entries() as u64 {
+        if words > u64::from(cb.entries()) {
             return Err(invalid(
                 "residue classifications^dimensions exceed the classbook's entries",
             ));
@@ -131,11 +136,11 @@ impl Residue {
         w.write(self.begin, 24);
         w.write(self.end, 24);
         w.write(self.partition_size - 1, 24);
-        w.write(self.classifications as u32 - 1, 6);
-        w.write(self.classbook as u32, 8);
+        w.write(u32::from(self.classifications) - 1, 6);
+        w.write(u32::from(self.classbook), 8);
         for &c in &self.cascade {
-            w.write(c as u32 & 7, 3);
-            let high = c as u32 >> 3;
+            w.write(u32::from(c) & 7, 3);
+            let high = u32::from(c) >> 3;
             w.write_flag(high > 0);
             if high > 0 {
                 w.write(high, 5);
@@ -201,7 +206,7 @@ impl Residue {
         }
         let classbook = &books[self.classbook as usize];
         let per_word = classbook.dimensions as usize;
-        let classes = self.classifications as u32;
+        let classes = u32::from(self.classifications);
         let ch = out.len();
         let mut classifications = vec![vec![0u8; to_read + per_word]; ch];
         // `pass` picks a column of `self.books`, whose row is each
@@ -396,7 +401,8 @@ mod tests {
             while p < parts {
                 if pass == 0 {
                     for c in classes {
-                        let word = c[p] as u32 * 2 + c.get(p + 1).copied().unwrap_or(0) as u32;
+                        let word =
+                            u32::from(c[p]) * 2 + u32::from(c.get(p + 1).copied().unwrap_or(0));
                         books[2].write_entry(&mut w, word);
                     }
                 }

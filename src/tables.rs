@@ -85,7 +85,7 @@ mod tests {
         assert_eq!(FLOOR1_INVERSE_DB[255], 1.0);
         let ratio = (1.0f64 / 1.0649863e-07).powf(1.0 / 255.0);
         for i in 1..256 {
-            let r = FLOOR1_INVERSE_DB[i] as f64 / FLOOR1_INVERSE_DB[i - 1] as f64;
+            let r = f64::from(FLOOR1_INVERSE_DB[i]) / f64::from(FLOOR1_INVERSE_DB[i - 1]);
             assert!((r / ratio - 1.0).abs() < 1e-5, "step {i}: {r}");
         }
     }

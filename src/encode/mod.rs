@@ -33,6 +33,7 @@ pub const BLOCKSIZE: [usize; 2] = [256, 2048];
 /// Square polar coupling (the inverse of [`decouple`](crate::decouple)):
 /// a left/right pair of integer residues to magnitude and angle. Exact:
 /// `decouple(couple(l, r)) == (l, r)`.
+#[must_use]
 pub fn couple(l: i32, r: i32) -> (i32, i32) {
     if l.abs() > r.abs() {
         if l > 0 { (l, l - r) } else { (l, r - l) }
@@ -131,11 +132,16 @@ pub struct Encoder {
 
 /// `20 log10` of one floor 1 table step.
 fn step_db() -> f64 {
-    20.0 * (FLOOR1_INVERSE_DB[255] as f64 / FLOOR1_INVERSE_DB[0] as f64).log10() / 255.0
+    20.0 * (f64::from(FLOOR1_INVERSE_DB[255]) / f64::from(FLOOR1_INVERSE_DB[0])).log10() / 255.0
 }
 
 impl Encoder {
     /// A new encoder.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Config`] for more than 8 channels or none, a sample rate
+    /// outside 8–192 kHz or a quality outside −1 to 10.
     pub fn new(config: EncoderConfig) -> Result<Self> {
         if !(1..=8).contains(&config.channels) {
             return Err(Error::Config(format!(
@@ -155,9 +161,9 @@ impl Encoder {
                 config.quality
             )));
         }
-        let q = config.quality as f64;
+        let q = f64::from(config.quality);
         let ch = config.channels as usize;
-        let nyquist = config.sample_rate as f64 / 2.0;
+        let nyquist = f64::from(config.sample_rate) / 2.0;
         let lowpass_hz = (13000.0 + 1250.0 * q).clamp(11000.0, 24000.0).min(nyquist);
         let bins =
             |half: usize, hz: f64| ((hz / nyquist * half as f64).ceil() as usize).clamp(1, half);
@@ -229,21 +235,25 @@ impl Encoder {
     }
 
     /// The three header packets: identification, comment, setup.
+    #[must_use]
     pub fn headers(&self) -> &[Vec<u8>; 3] {
         &self.headers
     }
 
     /// The headers with Xiph lacing, as Matroska's `CodecPrivate`.
+    #[must_use]
     pub fn codec_private(&self) -> Vec<u8> {
         xiph_lacing([&self.headers[0], &self.headers[1], &self.headers[2]])
     }
 
     /// The configuration.
+    #[must_use]
     pub fn config(&self) -> &EncoderConfig {
         &self.config
     }
 
     /// Counts so far.
+    #[must_use]
     pub fn stats(&self) -> &EncoderStats {
         &self.stats
     }
@@ -258,6 +268,11 @@ impl Encoder {
 
     /// Encode interleaved samples (full scale ±1.0); returns the packets
     /// they complete.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Config`] after [`finish`](Self::finish), or when the samples
+    /// are not a whole number per channel.
     pub fn encode(&mut self, interleaved: &[f32]) -> Result<Vec<EncodedPacket>> {
         if self.finished {
             return Err(Error::Config("encode called after finish".into()));
@@ -277,6 +292,11 @@ impl Encoder {
     }
 
     /// Encode planar samples, one slice per channel, of equal length.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Config`] after [`finish`](Self::finish), or when `planar` is
+    /// not one slice per channel, all of one length.
     pub fn encode_planar(&mut self, planar: &[&[f32]]) -> Result<Vec<EncodedPacket>> {
         if planar.len() != self.channels || planar.iter().any(|c| c.len() != planar[0].len()) {
             return Err(Error::Config(
@@ -295,6 +315,10 @@ impl Encoder {
 
     /// End the stream: the remaining packets, the last carrying the input
     /// length as its granule position so decoders trim the padding.
+    ///
+    /// # Errors
+    ///
+    /// Never: the signature is [`encode`](Self::encode)'s.
     pub fn finish(&mut self) -> Result<Vec<EncodedPacket>> {
         self.finished = true;
         Ok(self.pump())
@@ -316,7 +340,7 @@ impl Encoder {
             let mut e = 0.0;
             for c in 0..self.channels {
                 for i in s..s + SEG {
-                    let d = (self.sample(c, i) - self.sample(c, i - 1)) as f64;
+                    let d = f64::from(self.sample(c, i) - self.sample(c, i - 1));
                     e += d * d;
                 }
             }
@@ -348,6 +372,10 @@ impl Encoder {
         // First the block sequence: sizes follow from the transient
         // detector on the input alone, so it is decided block by block
         // without coding anything.
+        #[allow(
+            clippy::struct_excessive_bools,
+            reason = "the block and its two neighbours, long or short, and the end"
+        )]
         struct Planned {
             c: i64,
             long: bool,
@@ -373,7 +401,7 @@ impl Encoder {
             } else {
                 long
             };
-            let n = BLOCKSIZE[long as usize] as i64;
+            let n = BLOCKSIZE[usize::from(long)] as i64;
             let next_center_long = c + n / 4 + BLOCKSIZE[1] as i64 / 4;
             let next_long = !self.transient(next_center_long - 512, next_center_long + 1024);
             let last = self.finished && c >= self.total;
@@ -390,7 +418,7 @@ impl Encoder {
             }
             self.prev_long = long;
             self.long = Some(next_long);
-            self.center = c + n / 4 + BLOCKSIZE[next_long as usize] as i64 / 4;
+            self.center = c + n / 4 + BLOCKSIZE[usize::from(next_long)] as i64 / 4;
         }
         // Then the blocks, which are independent given the sequence, on
         // up to `threads` threads; packets and statistics in order.
@@ -412,9 +440,9 @@ impl Encoder {
             for (a, b) in self.stats.classes.iter_mut().zip(stats.classes) {
                 *a += b;
             }
-            self.stats.blocks[p.long as usize] += 1;
+            self.stats.blocks[usize::from(p.long)] += 1;
             self.stats.bytes += data.len() as u64;
-            let n = BLOCKSIZE[p.long as usize];
+            let n = BLOCKSIZE[usize::from(p.long)];
             out.push(EncodedPacket {
                 data,
                 granule: if p.last { self.total } else { p.c },
@@ -425,7 +453,7 @@ impl Encoder {
         let keep_from = self.center - BLOCKSIZE[1] as i64 - 1024;
         if keep_from - self.buf_start > 1 << 16 {
             let drop = (keep_from - self.buf_start) as usize;
-            for b in self.buf.iter_mut() {
+            for b in &mut self.buf {
                 b.drain(..drop.min(b.len()));
             }
             self.buf_start += drop as i64;
@@ -444,7 +472,7 @@ impl Encoder {
         for (idx, &i) in sorted.iter().enumerate() {
             let x = xs[i] as usize;
             let left = if idx > 0 {
-                (xs[sorted[idx - 1]] as usize + x) / 2
+                usize::midpoint(xs[sorted[idx - 1]] as usize, x)
             } else {
                 0
             };
@@ -458,7 +486,7 @@ impl Encoder {
                 right.clamp(left + 1, half).max(left.min(half - 1) + 1),
             );
             let region = &target[lo..hi];
-            let mean = region.iter().map(|&v| v as f64).sum::<f64>() / region.len() as f64;
+            let mean = region.iter().map(|&v| f64::from(v)).sum::<f64>() / region.len() as f64;
             let min = *region.iter().min().expect("non-empty region");
             post_target[i] = (mean.round() as i32)
                 .min(min + 2)
@@ -486,7 +514,7 @@ impl Encoder {
     fn write_floor(&self, w: &mut BitWriter, floor: &Floor1, y: &[i32]) {
         let books = &self.setup.codebooks;
         w.write_flag(true);
-        let bits = crate::bits::ilog(floor.range() as i64 - 1);
+        let bits = crate::bits::ilog(i64::from(floor.range()) - 1);
         w.write(y[0] as u32, bits);
         w.write(y[1] as u32, bits);
         let sub = |v: i32| -> usize {
@@ -593,7 +621,7 @@ impl Encoder {
         next_long: bool,
         stats: &mut EncoderStats,
     ) -> Vec<u8> {
-        let li = long as usize;
+        let li = usize::from(long);
         let n = BLOCKSIZE[li];
         let half = n / 2;
         let ch = self.channels;
@@ -609,7 +637,7 @@ impl Encoder {
             self.windows.apply(&mut block, long, prev_long, next_long);
             let mut x = vec![0f32; half];
             self.mdct[li].forward(&block, &mut x);
-            let energy: f64 = x.iter().map(|&v| (v as f64) * (v as f64)).sum();
+            let energy: f64 = x.iter().map(|&v| f64::from(v) * f64::from(v)).sum();
             if energy < 1e-20 {
                 continue;
             }
@@ -628,7 +656,7 @@ impl Encoder {
                 })
                 .collect();
             let edge = target[lp - 1];
-            for t in target[lp..].iter_mut() {
+            for t in &mut target[lp..] {
                 *t = edge;
             }
             let y = Self::fit_floor(floor, &target);
@@ -649,7 +677,7 @@ impl Encoder {
         }
         // Coupling (4.3.5 inverted), and the nonzero propagation of 4.3.3.
         let mut used: Vec<bool> = floor_y.iter().map(|f| f.is_some()).collect();
-        for &(m, a) in self.setup.mappings[li].coupling.iter() {
+        for &(m, a) in &self.setup.mappings[li].coupling {
             let (m, a) = (m as usize, a as usize);
             if !used[m] && !used[a] {
                 continue;
@@ -669,7 +697,7 @@ impl Encoder {
         }
         let mut w = BitWriter::new();
         w.write(0, 1);
-        w.write(long as u32, 1);
+        w.write(u32::from(long), 1);
         if long {
             w.write_flag(prev_long);
             w.write_flag(next_long);
@@ -738,13 +766,13 @@ fn split(q: i32, passes: usize) -> [i32; 3] {
     match passes {
         1 => [q, 0, 0],
         2 => {
-            let f = ((q as f64 / 33.0).round() as i32).clamp(-7, 7);
+            let f = ((f64::from(q) / 33.0).round() as i32).clamp(-7, 7);
             [33 * f, q - 33 * f, 0]
         }
         _ => {
-            let g = ((q as f64 / 495.0).round() as i32).clamp(-31, 31);
+            let g = ((f64::from(q) / 495.0).round() as i32).clamp(-31, 31);
             let r = q - 495 * g;
-            let f = ((r as f64 / 33.0).round() as i32).clamp(-7, 7);
+            let f = ((f64::from(r) / 33.0).round() as i32).clamp(-7, 7);
             [495 * g, 33 * f, r - 33 * f]
         }
     }
@@ -760,6 +788,10 @@ pub struct OggWriter<W: Write> {
 
 impl<W: Write> OggWriter<W> {
     /// Start a stream with serial number `serial`, writing `headers`.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Io`] when the writer fails.
     pub fn new(inner: W, headers: &[Vec<u8>; 3], serial: u32) -> Result<Self> {
         let mut pages = PacketWriter::new(inner, serial);
         pages.write_packet(&headers[0], 0, true, false)?;
@@ -769,6 +801,10 @@ impl<W: Write> OggWriter<W> {
     }
 
     /// Queue packets (one is held back, to mark the last end-of-stream).
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Io`] when the writer fails.
     pub fn write_packets(
         &mut self,
         packets: impl IntoIterator<Item = EncodedPacket>,
@@ -782,6 +818,10 @@ impl<W: Write> OggWriter<W> {
     }
 
     /// Write the last packet on an end-of-stream page; returns the writer.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Io`] when the writer fails.
     pub fn finish(mut self) -> Result<W> {
         match self.held.take() {
             Some(h) => self.pages.write_packet(&h.data, h.granule, false, true)?,
@@ -792,6 +832,11 @@ impl<W: Write> OggWriter<W> {
 }
 
 /// Encode interleaved samples to a whole Ogg Vorbis file.
+///
+/// # Errors
+///
+/// Those of [`Encoder::new`], and [`Error::Config`] when the samples are not a
+/// whole number per channel.
 pub fn encode_ogg(config: &EncoderConfig, interleaved: &[f32]) -> Result<Vec<u8>> {
     let mut encoder = Encoder::new(config.clone())?;
     let serial = 0x5256_4f42 ^ (interleaved.len() as u32).rotate_left(7);
@@ -846,7 +891,7 @@ mod tests {
     #[test]
     fn transients_switch_to_short_blocks() {
         let rate = 44100;
-        let click = rate as i64;
+        let click = i64::from(rate);
         let tone =
             |i: usize| (i as f32 * 2.0 * std::f32::consts::PI * 1000.0 / rate as f32).sin() * 0.1;
         let mut with_click: Vec<f32> = (0..2 * rate as usize).map(tone).collect();
@@ -873,7 +918,7 @@ mod tests {
             .filter(|p| p.blocksize == 256 && p.granule > 2048)
             .map(|p| p.granule)
             .collect();
-        assert!(!shorts.is_empty());
+        assert_ne!(shorts, [] as [i64; 0]);
         assert!(
             shorts.iter().all(|&g| (g - click).abs() < 2048),
             "short blocks at {shorts:?}"

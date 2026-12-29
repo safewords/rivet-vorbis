@@ -61,8 +61,9 @@ impl PartialEq for Codebook {
 
 /// `float32_unpack` (9.2.2): a 21-bit mantissa, a 10-bit exponent biased by
 /// 788 and a sign bit.
+#[must_use]
 pub fn float32_unpack(x: u32) -> f32 {
-    let mantissa = (x & 0x1f_ffff) as f64;
+    let mantissa = f64::from(x & 0x1f_ffff);
     let exponent = ((x & 0x7fe0_0000) >> 21) as i32;
     let m = if x & 0x8000_0000 != 0 {
         -mantissa
@@ -74,6 +75,7 @@ pub fn float32_unpack(x: u32) -> f32 {
 
 /// The inverse of [`float32_unpack`] for any finite value: exact for every
 /// value with a 21-bit mantissa in range (integers below 2^21 among them).
+#[must_use]
 pub fn float32_pack(v: f64) -> u32 {
     if v == 0.0 || !v.is_finite() {
         return 0;
@@ -91,6 +93,7 @@ pub fn float32_pack(v: f64) -> u32 {
 }
 
 /// `lookup1_values` (9.2.3): the greatest `r` with `r^dimensions <= entries`.
+#[must_use]
 pub fn lookup1_values(entries: u32, dimensions: u16) -> u32 {
     if dimensions == 0 {
         return 0;
@@ -99,17 +102,17 @@ pub fn lookup1_values(entries: u32, dimensions: u16) -> u32 {
         let mut acc: u64 = 1;
         for _ in 0..dimensions {
             acc = acc.saturating_mul(r);
-            if acc > u32::MAX as u64 {
+            if acc > u64::from(u32::MAX) {
                 return u64::MAX;
             }
         }
         acc
     };
-    let mut r = (entries as f64).powf(1.0 / dimensions as f64).floor() as u64;
-    while r > 0 && pow(r) > entries as u64 {
+    let mut r = f64::from(entries).powf(1.0 / f64::from(dimensions)).floor() as u64;
+    while r > 0 && pow(r) > u64::from(entries) {
         r -= 1;
     }
-    while pow(r + 1) <= entries as u64 {
+    while pow(r + 1) <= u64::from(entries) {
         r += 1;
     }
     r as u32
@@ -118,6 +121,11 @@ pub fn lookup1_values(entries: u32, dimensions: u16) -> u32 {
 impl Codebook {
     /// Build a codebook from its fields, checking them as header decode
     /// does (a complete Huffman tree; a lookup table of the right size).
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Invalid`](crate::Error::Invalid) when there are 2^24 entries or
+    /// more, a codeword is longer than 32 bits, or a check fails.
     pub fn new(dimensions: u16, lengths: Vec<u8>, lookup: Option<VqLookup>) -> Result<Self> {
         if lengths.len() >= 1 << 24 {
             return Err(invalid("codebook has more than 2^24 - 1 entries"));
@@ -135,8 +143,8 @@ impl Codebook {
                 return Err(invalid("VQ value bits outside 1..=16"));
             }
             let want = match l.lookup_type {
-                1 => lookup1_values(entries, dimensions) as u64,
-                2 => entries as u64 * dimensions as u64,
+                1 => u64::from(lookup1_values(entries, dimensions)),
+                2 => u64::from(entries) * u64::from(dimensions),
                 t => return Err(invalid(format!("codebook lookup type {t}"))),
             };
             if l.multiplicands.len() as u64 != want {
@@ -158,7 +166,7 @@ impl Codebook {
             values: None,
             lookup_values,
         };
-        if book.lookup.is_some() && entries as u64 * dimensions as u64 <= PRECOMPUTE_LIMIT {
+        if book.lookup.is_some() && u64::from(entries) * u64::from(dimensions) <= PRECOMPUTE_LIMIT {
             let d = dimensions as usize;
             let mut values = vec![0f32; entries as usize * d];
             for e in 0..entries {
@@ -170,6 +178,7 @@ impl Codebook {
     }
 
     /// `codebook_entries`.
+    #[must_use]
     pub fn entries(&self) -> u32 {
         self.lengths.len() as u32
     }
@@ -185,30 +194,12 @@ impl Codebook {
         let entries = r.read(24).map_err(eop)?;
         let ordered = r.read_flag().map_err(eop)?;
         let mut lengths;
-        if !ordered {
-            let sparse = r.read_flag().map_err(eop)?;
-            // Each entry costs at least one bit: refuse to allocate for a
-            // count the packet cannot hold.
-            if entries as usize > r.remaining() {
-                return Err(invalid("setup header ends inside a codebook"));
-            }
-            lengths = vec![0u8; entries as usize];
-            for l in lengths.iter_mut() {
-                let used = if sparse {
-                    r.read_flag().map_err(eop)?
-                } else {
-                    true
-                };
-                if used {
-                    *l = r.read(5).map_err(eop)? as u8 + 1;
-                }
-            }
-        } else {
+        if ordered {
             lengths = vec![0u8; entries as usize];
             let mut current = 0u32;
             let mut length = r.read(5).map_err(eop)? + 1;
             while current < entries {
-                let number = r.read(ilog((entries - current) as i64)).map_err(eop)?;
+                let number = r.read(ilog(i64::from(entries - current))).map_err(eop)?;
                 if current + number > entries {
                     return Err(invalid("ordered codebook lists more entries than it has"));
                 }
@@ -220,6 +211,24 @@ impl Codebook {
                 }
                 current += number;
                 length += 1;
+            }
+        } else {
+            let sparse = r.read_flag().map_err(eop)?;
+            // Each entry costs at least one bit: refuse to allocate for a
+            // count the packet cannot hold.
+            if entries as usize > r.remaining() {
+                return Err(invalid("setup header ends inside a codebook"));
+            }
+            lengths = vec![0u8; entries as usize];
+            for l in &mut lengths {
+                let used = if sparse {
+                    r.read_flag().map_err(eop)?
+                } else {
+                    true
+                };
+                if used {
+                    *l = r.read(5).map_err(eop)? as u8 + 1;
+                }
             }
         }
         let lookup_type = r.read(4).map_err(eop)? as u8;
@@ -234,18 +243,18 @@ impl Codebook {
                     return Err(invalid("VQ codebook with zero dimensions"));
                 }
                 let count = if lookup_type == 1 {
-                    lookup1_values(entries, dimensions) as u64
+                    u64::from(lookup1_values(entries, dimensions))
                 } else {
-                    entries as u64 * dimensions as u64
+                    u64::from(entries) * u64::from(dimensions)
                 };
-                if count * value_bits as u64 > r.remaining() as u64 {
+                if count * u64::from(value_bits) > r.remaining() as u64 {
                     return Err(invalid(
                         "setup header ends inside a codebook's lookup table",
                     ));
                 }
                 let mut multiplicands = Vec::with_capacity(count as usize);
                 for _ in 0..count {
-                    multiplicands.push(r.read(value_bits as u32).map_err(eop)?);
+                    multiplicands.push(r.read(u32::from(value_bits)).map_err(eop)?);
                 }
                 Some(VqLookup {
                     lookup_type,
@@ -266,21 +275,21 @@ impl Codebook {
     pub(crate) fn write(&self, w: &mut BitWriter) {
         let entries = self.entries();
         w.write(0x56_4342, 24);
-        w.write(self.dimensions as u32, 16);
+        w.write(u32::from(self.dimensions), 16);
         w.write(entries, 24);
         let all_used = self.lengths.iter().all(|&l| l > 0);
         let ordered = all_used && entries > 0 && self.lengths.windows(2).all(|p| p[0] <= p[1]);
         w.write_flag(ordered);
         if ordered {
             let mut current = 0u32;
-            let mut length = self.lengths[0] as u32;
+            let mut length = u32::from(self.lengths[0]);
             w.write(length - 1, 5);
             while current < entries {
                 let number = self.lengths[current as usize..]
                     .iter()
-                    .take_while(|&&l| l as u32 == length)
+                    .take_while(|&&l| u32::from(l) == length)
                     .count() as u32;
-                w.write(number, ilog((entries - current) as i64));
+                w.write(number, ilog(i64::from(entries - current)));
                 current += number;
                 length += 1;
             }
@@ -291,20 +300,20 @@ impl Codebook {
                     w.write_flag(l > 0);
                 }
                 if l > 0 {
-                    w.write(l as u32 - 1, 5);
+                    w.write(u32::from(l) - 1, 5);
                 }
             }
         }
         match &self.lookup {
             None => w.write(0, 4),
             Some(l) => {
-                w.write(l.lookup_type as u32, 4);
+                w.write(u32::from(l.lookup_type), 4);
                 w.write(l.minimum, 32);
                 w.write(l.delta, 32);
-                w.write(l.value_bits as u32 - 1, 4);
+                w.write(u32::from(l.value_bits) - 1, 4);
                 w.write_flag(l.sequence_p);
                 for &m in &l.multiplicands {
-                    w.write(m, l.value_bits as u32);
+                    w.write(m, u32::from(l.value_bits));
                 }
             }
         }
@@ -317,6 +326,7 @@ impl Codebook {
     }
 
     /// Whether the book can be used in VQ context.
+    #[must_use]
     pub fn has_lookup(&self) -> bool {
         self.lookup.is_some()
     }
@@ -348,6 +358,7 @@ impl Codebook {
 
     /// The VQ vector of `entry` (3.2.1, "VQ lookup table vector
     /// representation"); empty for a book without a lookup table.
+    #[must_use]
     pub fn vector(&self, entry: u32) -> Vec<f32> {
         if self.lookup.is_none() {
             return Vec::new();
@@ -362,27 +373,25 @@ impl Codebook {
         let minimum = float32_unpack(l.minimum);
         let delta = float32_unpack(l.delta);
         let mut last = 0f32;
-        match l.lookup_type {
-            1 => {
-                let mut divisor: u64 = 1;
-                for o in out.iter_mut() {
-                    let offset = ((entry as u64 / divisor) % self.lookup_values as u64) as usize;
-                    let v = l.multiplicands[offset] as f32 * delta + minimum + last;
-                    *o = v;
-                    if l.sequence_p {
-                        last = v;
-                    }
-                    divisor = divisor.saturating_mul(self.lookup_values as u64);
+        if l.lookup_type == 1 {
+            let mut divisor: u64 = 1;
+            for o in out.iter_mut() {
+                let offset =
+                    ((u64::from(entry) / divisor) % u64::from(self.lookup_values)) as usize;
+                let v = l.multiplicands[offset] as f32 * delta + minimum + last;
+                *o = v;
+                if l.sequence_p {
+                    last = v;
                 }
+                divisor = divisor.saturating_mul(u64::from(self.lookup_values));
             }
-            _ => {
-                let base = entry as usize * self.dimensions as usize;
-                for (i, o) in out.iter_mut().enumerate() {
-                    let v = l.multiplicands[base + i] as f32 * delta + minimum + last;
-                    *o = v;
-                    if l.sequence_p {
-                        last = v;
-                    }
+        } else {
+            let base = entry as usize * self.dimensions as usize;
+            for (i, o) in out.iter_mut().enumerate() {
+                let v = l.multiplicands[base + i] as f32 * delta + minimum + last;
+                *o = v;
+                if l.sequence_p {
+                    last = v;
                 }
             }
         }
@@ -390,6 +399,7 @@ impl Codebook {
 
     /// The codeword of `entry`: its bits with the first in the most
     /// significant used position, and its length (0 for an unused entry).
+    #[must_use]
     pub fn codeword(&self, entry: u32) -> (u32, u8) {
         (
             self.huffman.codes[entry as usize],
@@ -402,7 +412,7 @@ impl Codebook {
     pub(crate) fn write_entry(&self, w: &mut BitWriter, entry: u32) {
         let (code, len) = self.codeword(entry);
         debug_assert!(len > 0, "writing an unused codebook entry");
-        w.write_codeword(code, len as u32);
+        w.write_codeword(code, u32::from(len));
     }
 }
 
@@ -427,6 +437,8 @@ impl Huffman {
     /// Assign every used entry, in order, the lowest-valued free codeword
     /// of its length; refuse an over- or under-specified tree.
     fn build(lengths: &[u8]) -> Result<Self> {
+        const INF: u8 = u8::MAX;
+
         let used: Vec<usize> = (0..lengths.len()).filter(|&i| lengths[i] > 0).collect();
         let mut codes = vec![0u32; lengths.len()];
         match used.len() {
@@ -457,7 +469,6 @@ impl Huffman {
             }
             _ => {}
         }
-        const INF: u8 = u8::MAX;
         // Per internal node: its children and the shallowest depth at which
         // its subtree still has a free slot.
         let mut nodes: Vec<[u32; 2]> = vec![[0, 0]];
@@ -483,7 +494,7 @@ impl Huffman {
                         shallow[slot as usize] <= len
                     }
                 };
-                let b = if fits(nodes[node][0]) { 0 } else { 1 };
+                let b = usize::from(!fits(nodes[node][0]));
                 debug_assert!(fits(nodes[node][b]));
                 path.push((node, depth));
                 code = (code << 1) | b as u32;
@@ -519,11 +530,15 @@ impl Huffman {
         if shallow[0] != INF {
             return Err(invalid("underspecified Huffman tree"));
         }
-        let max_len = used.iter().map(|&e| lengths[e] as u32).max().unwrap_or(1);
+        let max_len = used
+            .iter()
+            .map(|&e| u32::from(lengths[e]))
+            .max()
+            .unwrap_or(1);
         let table_bits = max_len.min(TABLE_BITS);
         let mut table = vec![0u32; 1 << table_bits];
         for &e in &used {
-            let len = lengths[e] as u32;
+            let len = u32::from(lengths[e]);
             if len > table_bits {
                 continue;
             }
@@ -669,7 +684,7 @@ mod tests {
         assert_eq!(float32_unpack((788 - 2) << 21 | 1), 0.25);
         for v in [1.0, -1.0, 33.0, -231.0, 0.5, 1e-3, -7.25, 123456.0, 0.0] {
             let p = float32_pack(v);
-            let back = float32_unpack(p) as f64;
+            let back = f64::from(float32_unpack(p));
             assert!((back - v).abs() <= v.abs() * 1e-6, "{v} -> {back}");
         }
         assert_eq!(float32_unpack(float32_pack(-16.0)), -16.0);
@@ -686,6 +701,10 @@ mod tests {
         assert_eq!(lookup1_values(0, 3), 0);
     }
 
+    #[allow(
+        clippy::unnecessary_wraps,
+        reason = "`Codebook::new` takes an `Option`"
+    )]
     fn lookup(t: u8, min: f64, delta: f64, seq: bool, mult: Vec<u32>) -> Option<VqLookup> {
         Some(VqLookup {
             lookup_type: t,

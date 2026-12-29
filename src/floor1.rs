@@ -55,6 +55,7 @@ impl PartialEq for Floor1 {
 }
 
 /// `low_neighbor` (9.2.4): the position of the greatest earlier value below `v[x]`.
+#[must_use]
 pub fn low_neighbor(v: &[u32], x: usize) -> usize {
     let mut best: Option<usize> = None;
     for n in 0..x {
@@ -66,6 +67,7 @@ pub fn low_neighbor(v: &[u32], x: usize) -> usize {
 }
 
 /// `high_neighbor` (9.2.5): the position of the lowest earlier value above `v[x]`.
+#[must_use]
 pub fn high_neighbor(v: &[u32], x: usize) -> usize {
     let mut best: Option<usize> = None;
     for n in 0..x {
@@ -77,6 +79,7 @@ pub fn high_neighbor(v: &[u32], x: usize) -> usize {
 }
 
 /// `render_point` (9.2.6).
+#[must_use]
 pub fn render_point(x0: i32, y0: i32, x1: i32, y1: i32, x: i32) -> i32 {
     let dy = y1 - y0;
     let adx = x1 - x0;
@@ -114,6 +117,11 @@ pub fn render_line(x0: i32, y0: i32, x1: i32, y1: i32, v: &mut [i32]) {
 
 impl Floor1 {
     /// Build a configuration, checking it as header decode does.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Invalid`](crate::Error::Invalid) when a field is out of range,
+    /// a class or book does not exist, or two points share an x.
     pub fn new(
         partition_class: Vec<u8>,
         classes: Vec<Floor1Class>,
@@ -204,7 +212,7 @@ impl Floor1 {
         }
         let max_class = partition_class
             .iter()
-            .map(|&c| c as i32)
+            .map(|&c| i32::from(c))
             .max()
             .unwrap_or(-1);
         let mut classes = Vec::new();
@@ -228,7 +236,7 @@ impl Floor1 {
         let mut x_list = vec![0, 1u32 << rangebits];
         for &c in &partition_class {
             for _ in 0..classes[c as usize].dimensions {
-                x_list.push(r.read(rangebits as u32)?);
+                x_list.push(r.read(u32::from(rangebits))?);
                 if x_list.len() > 65 {
                     return Ok(Err(invalid("floor 1 X list longer than 65 values")));
                 }
@@ -247,32 +255,33 @@ impl Floor1 {
     pub(crate) fn write(&self, w: &mut BitWriter) {
         w.write(self.partition_class.len() as u32, 5);
         for &c in &self.partition_class {
-            w.write(c as u32, 4);
+            w.write(u32::from(c), 4);
         }
         let max_class = self
             .partition_class
             .iter()
-            .map(|&c| c as i32)
+            .map(|&c| i32::from(c))
             .max()
             .unwrap_or(-1);
         for c in &self.classes[..(max_class + 1) as usize] {
-            w.write(c.dimensions as u32 - 1, 3);
-            w.write(c.subclasses as u32, 2);
+            w.write(u32::from(c.dimensions) - 1, 3);
+            w.write(u32::from(c.subclasses), 2);
             if c.subclasses > 0 {
-                w.write(c.masterbook as u32, 8);
+                w.write(u32::from(c.masterbook), 8);
             }
             for &b in &c.subclass_books {
                 w.write((b + 1) as u32, 8);
             }
         }
-        w.write(self.multiplier as u32 - 1, 2);
-        w.write(self.rangebits as u32, 4);
+        w.write(u32::from(self.multiplier) - 1, 2);
+        w.write(u32::from(self.rangebits), 4);
         for &x in &self.x_list[2..] {
-            w.write(x, self.rangebits as u32);
+            w.write(x, u32::from(self.rangebits));
         }
     }
 
     /// `range` for this configuration's multiplier.
+    #[must_use]
     pub fn range(&self) -> i32 {
         RANGES[self.multiplier as usize - 1]
     }
@@ -286,13 +295,13 @@ impl Floor1 {
         if !r.read_flag()? {
             return Ok(None);
         }
-        let bits = ilog(self.range() as i64 - 1);
+        let bits = ilog(i64::from(self.range()) - 1);
         let mut y = Vec::with_capacity(self.x_list.len());
         y.push(r.read(bits)? as i32);
         y.push(r.read(bits)? as i32);
         for &class in &self.partition_class {
             let c = &self.classes[class as usize];
-            let cbits = c.subclasses as u32;
+            let cbits = u32::from(c.subclasses);
             let csub = (1u32 << cbits) - 1;
             let mut cval = if cbits > 0 {
                 books[c.masterbook as usize].decode_scalar(r)?
@@ -314,6 +323,7 @@ impl Floor1 {
 
     /// Step 1 of curve computation (7.2.4): the final Y values and which
     /// posts step 2 draws.
+    #[must_use]
     pub fn amplitudes(&self, y: &[i32]) -> (Vec<i32>, Vec<bool>) {
         let range = self.range();
         let n = self.x_list.len();
@@ -361,7 +371,7 @@ impl Floor1 {
             }
         }
         // The guard 7.2.4 recommends against setups that abuse the coding.
-        for v in fin.iter_mut() {
+        for v in &mut fin {
             *v = (*v).clamp(0, range - 1);
         }
         (fin, step2)
@@ -369,8 +379,9 @@ impl Floor1 {
 
     /// Step 2 of curve computation (7.2.4): the integer curve over `n`
     /// positions, before the dB table lookup.
+    #[must_use]
     pub fn curve(&self, fin: &[i32], step2: &[bool], n: usize) -> Vec<i32> {
-        let mult = self.multiplier as i32;
+        let mult = i32::from(self.multiplier);
         let mut v = vec![0i32; n];
         let mut hx = 0i32;
         let mut hy = 0i32;
@@ -392,6 +403,7 @@ impl Floor1 {
     }
 
     /// The linear floor curve over `n` positions for decoded `y` values.
+    #[must_use]
     pub fn synthesize(&self, y: &[i32], n: usize) -> Vec<f32> {
         let (fin, step2) = self.amplitudes(y);
         self.curve(&fin, &step2, n)
@@ -403,6 +415,7 @@ impl Floor1 {
     /// The value to code at post `i` (list order, from 2) so that its final
     /// Y is `target`, given the final Y values of the posts before it: the
     /// inverse of step 1. `fin` must hold those earlier values.
+    #[must_use]
     pub fn encode_value(&self, fin: &[i32], i: usize, target: i32) -> i32 {
         let range = self.range();
         let predicted = self.predict(fin, i);
@@ -429,6 +442,7 @@ impl Floor1 {
 
     /// The prediction for post `i` (list order, from 2) from the final Y
     /// values of its neighbours, as step 1 computes it.
+    #[must_use]
     pub fn predict(&self, fin: &[i32], i: usize) -> i32 {
         let lo = self.low[i];
         let hi = self.high[i];
@@ -442,6 +456,7 @@ impl Floor1 {
     }
 
     /// The post order of `x_list` sorted by X, for the encoder.
+    #[must_use]
     pub fn sorted_posts(&self) -> &[usize] {
         &self.sorted
     }
@@ -499,9 +514,10 @@ mod tests {
             render_line(x0, y0, x1, y1, &mut v);
             assert_eq!(v[x0 as usize], y0);
             for x in x0..x1 {
-                let exact = y0 as f64 + (y1 - y0) as f64 * (x - x0) as f64 / (x1 - x0) as f64;
+                let exact =
+                    f64::from(y0) + f64::from(y1 - y0) * f64::from(x - x0) / f64::from(x1 - x0);
                 assert!(
-                    (v[x as usize] as f64 - exact).abs() < 1.0,
+                    (f64::from(v[x as usize]) - exact).abs() < 1.0,
                     "({x0},{y0})-({x1},{y1}) at {x}: {} vs {exact}",
                     v[x as usize]
                 );

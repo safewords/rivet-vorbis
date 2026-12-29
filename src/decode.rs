@@ -10,6 +10,7 @@ use crate::window::Windows;
 
 /// Inverse square polar coupling (4.3.5) of one magnitude/angle pair.
 #[inline]
+#[must_use]
 pub fn decouple(m: f32, a: f32) -> (f32, f32) {
     if m > 0.0 {
         if a > 0.0 { (m, m - a) } else { (m + a, m) }
@@ -52,6 +53,12 @@ pub struct Decoder {
 
 impl Decoder {
     /// A decoder from the three header packets.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Invalid`](crate::Error::Invalid) when a header is damaged,
+    /// [`Error::Unsupported`](crate::Error::Unsupported) when it asks for what
+    /// this crate does not implement; a damaged comment body is let pass.
     pub fn new(identification: &[u8], comment: &[u8], setup: &[u8]) -> Result<Self> {
         let ident = Identification::read(identification)?;
         let comments = Comments::read_lenient(comment)?;
@@ -81,6 +88,11 @@ impl Decoder {
 
     /// A decoder from the three headers packed with Xiph lacing, as
     /// Matroska's `CodecPrivate` carries them.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Invalid`](crate::Error::Invalid) when the lacing does not hold
+    /// three packets, and those of [`Self::new`].
     pub fn from_xiph_lacing(codec_private: &[u8]) -> Result<Self> {
         let [a, b, c] = split_xiph_lacing(codec_private)?;
         Decoder::new(a, b, c)
@@ -96,26 +108,31 @@ impl Decoder {
     }
 
     /// The identification header.
+    #[must_use]
     pub fn identification(&self) -> &Identification {
         &self.ident
     }
 
     /// The comment header.
+    #[must_use]
     pub fn comments(&self) -> &Comments {
         &self.comments
     }
 
     /// The setup header.
+    #[must_use]
     pub fn setup(&self) -> &Setup {
         &self.setup
     }
 
     /// Channels.
+    #[must_use]
     pub fn channels(&self) -> usize {
         self.ident.channels as usize
     }
 
     /// Sample rate in Hz.
+    #[must_use]
     pub fn sample_rate(&self) -> u32 {
         self.ident.sample_rate
     }
@@ -128,6 +145,7 @@ impl Decoder {
 
     /// The block size of an audio packet (from its mode), without decoding
     /// it; `None` for a packet that is not a valid audio packet.
+    #[must_use]
     pub fn packet_blocksize(&self, packet: &[u8]) -> Option<usize> {
         let mut r = BitReader::new(packet);
         if r.read(1).ok()? != 0 {
@@ -137,7 +155,7 @@ impl Decoder {
             .setup
             .modes
             .get(r.read(self.mode_bits).ok()? as usize)?;
-        Some(self.ident.blocksize[mode.blockflag as usize] as usize)
+        Some(self.ident.blocksize[usize::from(mode.blockflag)] as usize)
     }
 
     fn discard(&self, why: &str) -> Result<Vec<Vec<f32>>> {
@@ -151,6 +169,15 @@ impl Decoder {
     /// Decode one audio packet; returns the finished samples, one vector
     /// per channel (empty for the first packet, and for a packet that is
     /// ignored outside strict mode).
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Invalid`](crate::Error::Invalid) for such a packet in [strict
+    /// mode](Self::set_strict); otherwise none.
+    #[allow(
+        clippy::missing_panics_doc,
+        reason = "`new` builds a map and `decode` a floor of the kind the setup gives, so neither match can fail"
+    )]
     pub fn decode(&mut self, packet: &[u8]) -> Result<Vec<Vec<f32>>> {
         let ch = self.channels();
         let mut r = BitReader::new(packet);
@@ -169,7 +196,7 @@ impl Decoder {
             return self.discard("audio packet names a missing mode");
         };
         let long = mode.blockflag;
-        let n = self.ident.blocksize[long as usize] as usize;
+        let n = self.ident.blocksize[usize::from(long)] as usize;
         let (prev_flag, next_flag) = if long {
             match (r.read_flag(), r.read_flag()) {
                 (Ok(p), Ok(nx)) => (p, nx),
@@ -286,7 +313,7 @@ impl Decoder {
                     (FloorData::Zero(frame), Floor::Zero(f)) => {
                         let map = &self.floor0_maps[floor_number]
                             .as_ref()
-                            .expect("floor 0 map")[long as usize];
+                            .expect("floor 0 map")[usize::from(long)];
                         let mut curve = vec![0f32; half];
                         f.synthesize(frame, map, &mut curve);
                         for (s, c) in spectra[i].iter_mut().zip(&curve) {
@@ -303,7 +330,7 @@ impl Decoder {
         for spectrum in &spectra {
             let mut y = vec![0f32; n];
             if spectrum.iter().any(|&v| v != 0.0) {
-                self.mdct[long as usize].inverse(spectrum, &mut y);
+                self.mdct[usize::from(long)].inverse(spectrum, &mut y);
                 self.windows.apply(&mut y, long, prev_flag, next_flag);
             }
             blocks.push(y);
@@ -313,7 +340,7 @@ impl Decoder {
         let out = match &self.prev {
             None => vec![Vec::new(); ch],
             Some((prev_long, prev)) => {
-                let np = self.ident.blocksize[*prev_long as usize] as usize;
+                let np = self.ident.blocksize[usize::from(*prev_long)] as usize;
                 let len = np / 4 + n / 4;
                 let shift = n as i64 / 4 - np as i64 / 4;
                 prev.iter()
@@ -340,12 +367,17 @@ impl Decoder {
     }
 
     /// As [`decode`](Self::decode), interleaved.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`decode`](Self::decode).
     pub fn decode_interleaved(&mut self, packet: &[u8]) -> Result<Vec<f32>> {
         Ok(interleave(&self.decode(packet)?))
     }
 }
 
 /// Interleave per-channel vectors of equal length.
+#[must_use]
 pub fn interleave(planar: &[Vec<f32>]) -> Vec<f32> {
     let len = planar.first().map_or(0, |c| c.len());
     let mut out = Vec::with_capacity(len * planar.len());

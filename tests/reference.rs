@@ -33,7 +33,7 @@ fn dir() -> PathBuf {
 /// tones, low-passed noise, clicks, a stretch of silence; an LFE channel
 /// gets low tones.
 fn signal(rate: u32, channels: usize, seconds: f64) -> Vec<f32> {
-    let n = (rate as f64 * seconds) as usize;
+    let n = (f64::from(rate) * seconds) as usize;
     let lfe = match channels {
         6 => Some(5),
         7 => Some(6),
@@ -45,7 +45,7 @@ fn signal(rate: u32, channels: usize, seconds: f64) -> Vec<f32> {
     let mut lp = vec![0f64; channels];
     let tau = 2.0 * std::f64::consts::PI;
     for i in 0..n {
-        let t = i as f64 / rate as f64;
+        let t = i as f64 / f64::from(rate);
         for c in 0..channels {
             seed = seed
                 .wrapping_mul(6364136223846793005)
@@ -54,7 +54,7 @@ fn signal(rate: u32, channels: usize, seconds: f64) -> Vec<f32> {
             lp[c] = 0.9 * lp[c] + 0.1 * white;
             let f0 = 220.0 * (1.0 + c as f64 * 0.25) * (1.0 + 0.003 * (tau * 5.0 * t).sin());
             let tone: f64 = (1..8)
-                .map(|h| (tau * f0 * h as f64 * t).sin() / h as f64)
+                .map(|h| (tau * f0 * f64::from(h) * t).sin() / f64::from(h))
                 .sum();
             let mut v = 0.18 * tone * (0.5 + 0.5 * (tau * 0.7 * t).sin().abs()) + 0.06 * lp[c];
             if lfe == Some(c) {
@@ -147,14 +147,14 @@ fn compare(ours: &[f32], reference: &[i16]) -> Figures {
     let mut sum = 0f64;
     let mut exact = 0usize;
     for i in 0..n {
-        let x = (ours[i] as f64 * 32768.0).clamp(-32768.0, 32767.0);
-        let r = reference[i] as f64;
+        let x = (f64::from(ours[i]) * 32768.0).clamp(-32768.0, 32767.0);
+        let r = f64::from(reference[i]);
         let e = (x - r).abs();
         max = max.max(e);
         sum += e * e;
-        if x.round() == r {
-            exact += 1;
-        }
+        #[allow(clippy::float_cmp, reason = "both are whole numbers of 16-bit steps")]
+        let same = x.round() == r;
+        exact += usize::from(same);
     }
     Figures {
         ours: ours.len(),
